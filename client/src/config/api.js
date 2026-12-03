@@ -70,6 +70,8 @@ export const API_ENDPOINTS = {
 
   CREDIT_CONVERSION: `${API_BASE_URL}/admins/settings/credit-conversion`,
   CREDIT_PRICING: `${API_BASE_URL}/admins/settings/credit-pricing`,
+  FIRST_TOPUP_PROMOTION: `${API_BASE_URL}/admins/settings/first-topup-promotion`,
+  FIRST_TOPUP_PROMOTION_PRICING: `${API_BASE_URL}/admins/settings/first-topup-promotion/pricing`,
 
   // Partner payouts
   GET_PAYOUTS: `${API_BASE_URL}/payouts/admin`,

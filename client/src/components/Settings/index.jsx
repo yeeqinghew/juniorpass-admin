@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Card, DatePicker, Form, InputNumber, Space, Table, Typography, message } from "antd";
+import { Alert, Button, Card, DatePicker, Form, InputNumber, Modal, Space, Switch, Table, Tag, Typography, message } from "antd";
 import dayjs from "dayjs";
 import { API_ENDPOINTS, fetchWithAuth } from "../../config/api";
 import "./styles.css";
@@ -9,6 +9,7 @@ const { Title, Paragraph, Text } = Typography;
 const Settings = () => {
   const [form] = Form.useForm();
   const [pricingForm] = Form.useForm();
+  const [promotionPricingForm] = Form.useForm();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState([]);
@@ -17,6 +18,13 @@ const Settings = () => {
   const [pricingTiers, setPricingTiers] = useState([]);
   const [pricingHistory, setPricingHistory] = useState([]);
   const [upcomingPricing, setUpcomingPricing] = useState([]);
+  const [promotionLoading, setPromotionLoading] = useState(true);
+  const [promotionSaving, setPromotionSaving] = useState(false);
+  const [promotionEnabled, setPromotionEnabled] = useState(false);
+  const [promotionHistory, setPromotionHistory] = useState([]);
+  const [promotionPackages, setPromotionPackages] = useState([]);
+  const [promotionPricingHistory, setPromotionPricingHistory] = useState([]);
+  const [promotionPricingSaving, setPromotionPricingSaving] = useState(false);
 
   useEffect(() => {
     const loadRate = async () => {
@@ -61,6 +69,35 @@ const Settings = () => {
   useEffect(() => {
     loadPricing();
   }, [loadPricing]);
+
+  const loadPromotion = useCallback(async () => {
+    setPromotionLoading(true);
+    try {
+      const response = await fetchWithAuth(API_ENDPOINTS.FIRST_TOPUP_PROMOTION);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to load promotion setting");
+      setPromotionEnabled(Boolean(data.enabled));
+      setPromotionHistory(data.history || []);
+      setPromotionPackages(data.packages || []);
+      setPromotionPricingHistory(data.pricing_history || []);
+      promotionPricingForm.setFieldsValue({
+        packages: Object.fromEntries(
+          (data.packages || []).map((item) => [
+            item.code,
+            { credits: item.credits, rate: item.rate },
+          ]),
+        ),
+      });
+    } catch (error) {
+      message.error(error.message);
+    } finally {
+      setPromotionLoading(false);
+    }
+  }, [promotionPricingForm]);
+
+  useEffect(() => {
+    loadPromotion();
+  }, [loadPromotion]);
 
   const saveRate = async (values) => {
     setSaving(true);
@@ -113,6 +150,58 @@ const Settings = () => {
       message.error(error.message);
     } finally {
       setPricingSaving(false);
+    }
+  };
+
+  const savePromotionStatus = async (enabled) => {
+    setPromotionSaving(true);
+    try {
+      const response = await fetchWithAuth(API_ENDPOINTS.FIRST_TOPUP_PROMOTION, {
+        method: "PUT",
+        body: JSON.stringify({ enabled }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to update promotion");
+      setPromotionEnabled(Boolean(data.enabled));
+      message.success(enabled ? "First top-up promotion enabled" : "First top-up promotion paused");
+      await loadPromotion();
+    } catch (error) {
+      message.error(error.message);
+    } finally {
+      setPromotionSaving(false);
+    }
+  };
+
+  const confirmPromotionStatus = (enabled) => {
+    Modal.confirm({
+      title: enabled ? "Enable first top-up promotion?" : "Pause first top-up promotion?",
+      content: enabled
+        ? "Eligible users will immediately see the two introductory packages."
+        : "New promotional checkouts will be blocked. Existing payment requests keep their quoted price.",
+      okText: enabled ? "Enable promotion" : "Pause promotion",
+      okButtonProps: enabled ? undefined : { danger: true },
+      onOk: () => savePromotionStatus(enabled),
+    });
+  };
+
+  const savePromotionPricing = async (values) => {
+    setPromotionPricingSaving(true);
+    try {
+      const response = await fetchWithAuth(
+        API_ENDPOINTS.FIRST_TOPUP_PROMOTION_PRICING,
+        {
+          method: "PUT",
+          body: JSON.stringify({ packages: values.packages }),
+        },
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to update promotion pricing");
+      message.success("First top-up promotional rates updated");
+      await loadPromotion();
+    } catch (error) {
+      message.error(error.message);
+    } finally {
+      setPromotionPricingSaving(false);
     }
   };
 
@@ -208,6 +297,89 @@ const Settings = () => {
             Save top-up pricing
           </Button>
         </Form>
+      </Card>
+      <Card loading={promotionLoading} className="settings-card">
+        <div className="settings-promotion-header">
+          <div>
+            <Space>
+              <Title level={4}>First top-up promotion</Title>
+              <Tag color={promotionEnabled ? "green" : "default"}>
+                {promotionEnabled ? "Active" : "Paused"}
+              </Tag>
+            </Space>
+            <Paragraph type="secondary">
+              Offer eligible users one of two introductory packages. Each user may
+              redeem only one package.
+            </Paragraph>
+          </div>
+          <Switch
+            checked={promotionEnabled}
+            loading={promotionSaving}
+            checkedChildren="Active"
+            unCheckedChildren="Paused"
+            onChange={confirmPromotionStatus}
+            aria-label="First top-up promotion status"
+          />
+        </div>
+        <Alert
+          type="info"
+          showIcon
+          message="Pausing affects new checkouts only. Existing payment requests retain their quoted promotional price."
+        />
+        <Form
+          form={promotionPricingForm}
+          layout="vertical"
+          className="settings-form settings-promotion-form"
+          onFinish={savePromotionPricing}
+        >
+          <div className="settings-promotion-packages">
+            {promotionPackages.map((item, index) => (
+              <div className="settings-promotion-package" key={item.code}>
+                <Text strong>Package {index + 1}</Text>
+                <Form.Item
+                  name={["packages", item.code, "credits"]}
+                  label="Number of credits"
+                  rules={[
+                    { required: true, message: "Enter the package credits" },
+                    { type: "number", min: 1, max: 1000, message: "Enter 1–1,000 credits" },
+                  ]}
+                >
+                  <InputNumber min={1} max={1000} precision={0} addonAfter="credits" />
+                </Form.Item>
+                <Form.Item
+                  name={["packages", item.code, "rate"]}
+                  label="Price per credit"
+                  extra={`Current saved total: $${item.total.toFixed(2)}`}
+                  rules={[
+                    { required: true, message: "Enter a promotional rate" },
+                    { type: "number", min: 0.01, max: 1000, message: "Enter $0.01–$1,000" },
+                  ]}
+                >
+                  <InputNumber prefix="$" min={0.01} max={1000} precision={2} step={0.05} />
+                </Form.Item>
+              </div>
+            ))}
+          </div>
+          <Button
+            type="primary"
+            htmlType="submit"
+            loading={promotionPricingSaving}
+          >
+            Save promotional rates
+          </Button>
+        </Form>
+        {promotionHistory[0] && (
+          <Text className="settings-promotion-last-change" type="secondary">
+            Last changed by {promotionHistory[0].changed_by_name} on{" "}
+            {dayjs(promotionHistory[0].changed_at).format("D MMM YYYY, h:mm A")}
+          </Text>
+        )}
+        {promotionPricingHistory[0] && (
+          <Text className="settings-promotion-last-change" type="secondary">
+            Pricing last changed by {promotionPricingHistory[0].changed_by_name} on{" "}
+            {dayjs(promotionPricingHistory[0].changed_at).format("D MMM YYYY, h:mm A")}
+          </Text>
+        )}
       </Card>
       <Card className="settings-card" title="Top-up pricing history">
         <Table
